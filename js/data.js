@@ -3,7 +3,7 @@
 // ============================================
 
 const DataStore = {
-  KEYS: { USERS: 'mp_users', METAS: 'mp_metas', ACOES: 'mp_acoes', BONUS: 'mp_bonus', REGRAS: 'mp_regras', AREAS: 'mp_areas', HISTORICO_AREAS: 'mp_hist_areas', SESSION: 'mp_session', LEMBRETE_REGRAS: 'mp_lem_regras', LEMBRETE_TEMPLATES: 'mp_lem_templates', LEMBRETE_LOGS: 'mp_lem_logs', LEMBRETE_CHANNELS: 'mp_lem_channels' },
+  KEYS: { USERS: 'mp_users', METAS: 'mp_metas', ACOES: 'mp_acoes', BONUS: 'mp_bonus', REGRAS: 'mp_regras', AREAS: 'mp_areas', HISTORICO_AREAS: 'mp_hist_areas', SESSION: 'mp_session' },
   DELETED_KEY: 'mp_deleted_ids',       // Tombstone local
   TOMBSTONES_FB: 'mp_tombstones',       // Coleção Firebase para sincronizar exclusões entre dispositivos
 
@@ -1141,53 +1141,57 @@ const DataStore = {
        let rVal = m.pontual.r;
        const isNa = m.pontual && m.pontual.na;
 
-       // LOGICA DE META COMPOSTA: Se for composta (ou espelho de composta)
+       // LOGICA DE META COMPOSTA: monta o R das filhas; a NOTA vem da curva da mãe
        if ((meta.tipo === 'composta' || meta.refTipoOriginal === 'composta') && Array.isArray(meta.composicao) && meta.composicao.length > 0) {
-          let somaR = 0;           // Soma direta dos R das filhas (para acumulação 'soma')
+          let somaR = 0;
           let weightedSumNota = 0;
           let totalValidWeight = 0;
           let hasValidData = false;
           const allMetas = _allMetas || this.getMetas();
+          const parseNum = (v) => {
+             if (v === null || v === undefined || v === '') return null;
+             const n = parseFloat(String(v).replace(',', '.'));
+             return Number.isFinite(n) ? n : null;
+          };
           
           meta.composicao.forEach(comp => {
              const child = allMetas.find(x => String(x.id) === String(comp.metaId));
              if (child && child.mesesData && child.mesesData[index]) {
                 const childMonth = child.mesesData[index];
-                const childR = (childMonth.pontual && childMonth.pontual.r !== null) ? parseFloat(String(childMonth.pontual.r).replace(',', '.')) : null;
-                const childNota = (childMonth.pontual && childMonth.pontual.nota !== null) ? parseFloat(String(childMonth.pontual.nota).replace(',', '.')) : null;
                 const childNa = childMonth.pontual ? childMonth.pontual.na : false;
+                if (childNa) return;
 
-                 let n = childNota;
-                 // Se o mensal for nulo, usamos o acumulado para manter a meta no cálculo (proporcional)
-                 if (n === null) {
-                    n = (childMonth.acumulado && childMonth.acumulado.nota !== null) ? parseFloat(String(childMonth.acumulado.nota).replace(',', '.')) : null;
-                 }
+                const childR = parseNum(childMonth.pontual && childMonth.pontual.r);
+                let n = parseNum(childMonth.pontual && childMonth.pontual.nota);
+                if (n === null) {
+                   n = parseNum(childMonth.acumulado && childMonth.acumulado.nota);
+                }
 
-                 if (n !== null && n !== undefined) {
-                    const pesoOriginal = parseFloat(String(comp.peso).replace(',', '.')) || 0;
-                    // R: soma direta (não pondera o valor real pelo peso; peso só afeta a NOTA)
-                    somaR += (childR || 0);
-                    weightedSumNota += (n * (pesoOriginal / 100));
-                    totalValidWeight += pesoOriginal;
-                    hasValidData = true;
-                 }
+                if (n === null && childR === null) return;
+
+                const pesoOriginal = parseNum(comp.peso) || 0;
+                if (childR !== null) somaR += childR;
+                if (n !== null) {
+                   weightedSumNota += n * (pesoOriginal / 100);
+                   totalValidWeight += pesoOriginal;
+                   hasValidData = true;
+                } else if (childR !== null) {
+                   totalValidWeight += pesoOriginal;
+                   hasValidData = true;
+                }
              }
           });
           
           if (hasValidData && totalValidWeight > 0) {
-             // scaleFactor renormaliza quando nem todas as filhas têm dados
              const scaleFactor = 100 / totalValidWeight;
-             const compositeNota = weightedSumNota * scaleFactor;
-             m.pontual.nota = compositeNota;
              m.pontual.na = false;
 
              if (meta.acumulacao === 'soma') {
-                // SOMA: R = soma direta dos Rs das filhas
                 rVal = somaR;
              } else if (meta.acumulacao === 'media') {
-                // MEDIA SIMPLES: R = média ponderada das NOTAS das filhas
-                // Exemplo: A(nota=80,peso=50) + B(nota=50,peso=25) + C(nota=100,peso=25) = 77,50
-                rVal = compositeNota;
+                // Resultado da composta = média ponderada das NOTAS das filhas (ex: 102).
+                // A nota da composta é aplicada depois pela curva da mãe (102 → 120).
+                rVal = weightedSumNota * scaleFactor;
              } else {
                 rVal = somaR * scaleFactor;
              }
@@ -1203,12 +1207,9 @@ const DataStore = {
        if (!m.pontual) m.pontual = { p: pVal, r: rVal, d: null, nota: null, na: isNa };
        if (!m.acumulado) m.acumulado = { p: null, r: null, d: null, nota: null };
        
-       // PONTUAL: calcular apenas se há valor válido (não N/A)
+       // PONTUAL: nota pela curva da própria meta (composta inclusive)
        if (rVal !== null && rVal !== undefined && rVal !== '' && !isNa) {
-          // Só calcula a nota padrão se NÃO for meta composta (que já recebeu a nota ponderada acima)
-          if (meta.tipo !== 'composta') {
-             m.pontual.nota = this.calcPerformance({...meta, valorAlvo: pVal, valorAtual: rVal}, true);
-          }
+          m.pontual.nota = this.calcPerformance({...meta, valorAlvo: pVal, valorAtual: rVal}, true);
           m.pontual.d = calcDesvio(rVal, pVal);
        } else {
           m.pontual.nota = null;
@@ -1254,24 +1255,38 @@ const DataStore = {
        
        m.acumulado.p = curAcumP;
 
-        // ── COMPOSTA: calcula acumulado diretamente das filhas (independente do curAcumR próprio) ──
+        // ── COMPOSTA: acumulado a partir das filhas; nota pela curva da mãe ──
         if (meta.tipo === 'composta' && Array.isArray(meta.composicao) && meta.composicao.length > 0) {
            let somaRAcum = 0;
            let weightedSumNotaAcum = 0;
            let totalValidWeightAcum = 0;
            let hasValidAcum = false;
            const allM = _allMetas || this.getMetas();
+           const parseNumAcum = (v) => {
+              if (v === null || v === undefined || v === '') return null;
+              const n = parseFloat(String(v).replace(',', '.'));
+              return Number.isFinite(n) ? n : null;
+           };
 
            meta.composicao.forEach(comp => {
               const ch = allM.find(x => String(x.id) === String(comp.metaId));
+              const childMonth = ch?.mesesData?.[index];
+              if (!childMonth) return;
+              if (childMonth.pontual && childMonth.pontual.na) return;
 
-              let n = ch?.mesesData?.[index]?.acumulado?.nota;
-              const childAcumR = ch?.mesesData?.[index]?.acumulado?.r;
+              const childAcumR = parseNumAcum(childMonth.acumulado && childMonth.acumulado.r);
+              let n = parseNumAcum(childMonth.acumulado && childMonth.acumulado.nota);
+              if (n === null) n = parseNumAcum(childMonth.pontual && childMonth.pontual.nota);
 
-              if (n !== null && n !== undefined) {
-                 const pesoOriginal = parseFloat(String(comp.peso).replace(',', '.')) || 0;
-                 somaRAcum += (childAcumR !== null && childAcumR !== undefined ? parseFloat(String(childAcumR).replace(',', '.')) : 0);
-                 weightedSumNotaAcum += (parseFloat(String(n).replace(',', '.')) * (pesoOriginal / 100));
+              if (n === null && childAcumR === null) return;
+
+              const pesoOriginal = parseNumAcum(comp.peso) || 0;
+              if (childAcumR !== null) somaRAcum += childAcumR;
+              if (n !== null) {
+                 weightedSumNotaAcum += n * (pesoOriginal / 100);
+                 totalValidWeightAcum += pesoOriginal;
+                 hasValidAcum = true;
+              } else if (childAcumR !== null) {
                  totalValidWeightAcum += pesoOriginal;
                  hasValidAcum = true;
               }
@@ -1279,22 +1294,17 @@ const DataStore = {
 
            if (hasValidAcum && totalValidWeightAcum > 0) {
               const scaleFactor = 100 / totalValidWeightAcum;
-              const compositeNotaAcum = weightedSumNotaAcum * scaleFactor;
-              m.acumulado.nota = compositeNotaAcum;
-
               let acumR;
               if (meta.acumulacao === 'soma') {
-                 // SOMA: R = soma direta dos Rs das filhas
                  acumR = somaRAcum;
               } else if (meta.acumulacao === 'media') {
-                 // MEDIA SIMPLES: R = média ponderada das NOTAS das filhas
-                 // Exemplo: A(nota=80,peso=50) + B(nota=50,peso=25) + C(nota=100,peso=25) = 77,50
-                 acumR = compositeNotaAcum;
+                 acumR = weightedSumNotaAcum * scaleFactor;
               } else {
                  acumR = somaRAcum * scaleFactor;
               }
               m.acumulado.r = acumR;
               m.acumulado.d = calcDesvio(acumR, curAcumP);
+              m.acumulado.nota = this.calcPerformance({...meta, valorAlvo: curAcumP, valorAtual: acumR}, true);
            } else {
               m.acumulado.r = null;
               m.acumulado.d = null;
@@ -1624,121 +1634,5 @@ const DataStore = {
     bonus = Math.min(bonus, tetoValor);
 
     return { user, metas, perfPonderada: Math.round(perfPonderada * 10) / 10, elegivel, multiplicador, bonus: Math.round(bonus * 100) / 100, teto: tetoValor };
-  },
-
-  // ============================================================
-  // CENTRAL DE LEMBRETES — Helpers de CRUD
-  // ============================================================
-
-  getLembreteRegras() { return this.get(this.KEYS.LEMBRETE_REGRAS) || []; },
-  getLembreteTemplates() { return this.get(this.KEYS.LEMBRETE_TEMPLATES) || []; },
-  getLembreteLogs() { return this.get(this.KEYS.LEMBRETE_LOGS) || []; },
-  getLembreteChannels() {
-    const saved = this.get(this.KEYS.LEMBRETE_CHANNELS);
-    if (saved && saved.length > 0) return saved;
-    // Defaults
-    const defaults = [
-      { id: 'lc_email', tipo: 'email', nome: 'E-mail Corporativo (Microsoft 365)', ativo: true, icone: '📧' },
-      { id: 'lc_teams', tipo: 'teams', nome: 'Microsoft Teams (Mensagem Direta)', ativo: true, icone: '🟦' }
-    ];
-    this.set(this.KEYS.LEMBRETE_CHANNELS, defaults);
-    return defaults;
-  },
-
-  addLembreteRegra(regra) { return this.add(this.KEYS.LEMBRETE_REGRAS, regra); },
-  updateLembreteRegra(id, updates) { return this.update(this.KEYS.LEMBRETE_REGRAS, id, updates); },
-  removeLembreteRegra(id) { return this.remove(this.KEYS.LEMBRETE_REGRAS, id); },
-  getLembreteRegraById(id) { return this.getLembreteRegras().find(r => r.id === id); },
-
-  addLembreteTemplate(tpl) { return this.add(this.KEYS.LEMBRETE_TEMPLATES, tpl); },
-  updateLembreteTemplate(id, updates) { return this.update(this.KEYS.LEMBRETE_TEMPLATES, id, updates); },
-  removeLembreteTemplate(id) { return this.remove(this.KEYS.LEMBRETE_TEMPLATES, id); },
-  getLembreteTemplateById(id) { return this.getLembreteTemplates().find(t => t.id === id); },
-
-  addLembreteLog(log) { return this.add(this.KEYS.LEMBRETE_LOGS, log); },
-
-  // Calcula próxima execução de uma regra com base em frequência e horário
-  calcProximaExecucao(regra) {
-    const agora = new Date();
-    const [h, m] = (regra.horario || '08:00').split(':').map(Number);
-    const proxima = new Date();
-    proxima.setHours(h, m, 0, 0);
-
-    if (regra.frequencia === 'imediato') return agora.toISOString();
-    if (regra.frequencia === 'diario') {
-      if (proxima <= agora) proxima.setDate(proxima.getDate() + 1);
-      return proxima.toISOString();
-    }
-    if (regra.frequencia === 'semanal') {
-      const diasAlvo = regra.diasSemana && regra.diasSemana.length > 0 ? regra.diasSemana : [1];
-      let d = new Date(agora);
-      for (let i = 1; i <= 7; i++) {
-        d = new Date(agora);
-        d.setDate(agora.getDate() + i);
-        if (diasAlvo.includes(d.getDay())) break;
-      }
-      d.setHours(h, m, 0, 0);
-      return d.toISOString();
-    }
-    if (regra.frequencia === 'mensal') {
-      proxima.setMonth(proxima.getMonth() + 1, 1);
-      proxima.setHours(h, m, 0, 0);
-      return proxima.toISOString();
-    }
-    return proxima.toISOString();
-  },
-
-  // Resolve variáveis dinâmicas em templates: {{variavel}}
-  resolveTemplate(texto, vars) {
-    if (!texto) return '';
-    return texto.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key] !== undefined ? vars[key] : `{{${key}}}`);
-  },
-
-  // Monta a lista de destinatários de uma regra, respeitando hierarquia
-  buildRecipientList(regra) {
-    const publico = regra.publicoAlvo || [];
-    const areasIds = regra.areasIds || [];
-    const users = this.getUsers();
-    const metas = this.getMetas();
-    const recipientMap = new Map(); // userId -> user
-
-    const addUser = (u) => { if (u && u.id) recipientMap.set(u.id, u); };
-
-    // Filtra metas pelas áreas configuradas na regra (ou todas se não especificado)
-    const metasFiltradas = areasIds.length > 0
-      ? metas.filter(m => areasIds.includes(m.areaId))
-      : metas;
-
-    metasFiltradas.forEach(meta => {
-      if (publico.includes('responsavel')) {
-        const u = this.getUserById(meta.responsavelId);
-        addUser(u);
-      }
-      if (publico.includes('gestor')) {
-        // Gestor = usuário de nível Gerência ou Diretoria que está na mesma área
-        const respArea = meta.areaId ? this.getAreaById(meta.areaId) : null;
-        if (respArea) {
-          users.filter(u => (u.nivel === 'Gerência' || u.nivel === 'Diretoria')).forEach(u => {
-            const uArea = this.getAreaAtual(u.id);
-            if (uArea && (uArea.id === respArea.id || uArea.id === respArea.parentId)) addUser(u);
-          });
-        }
-      }
-    });
-
-    if (publico.includes('diretoria')) {
-      users.filter(u => u.nivel === 'Diretoria').forEach(addUser);
-    }
-    if (publico.includes('corporativo')) {
-      users.filter(u => u.nivel === 'Admin' || u.nivel === 'Diretoria').forEach(addUser);
-    }
-    if (publico.includes('areas_especificas') && areasIds.length > 0) {
-      users.forEach(u => {
-        const uArea = this.getAreaAtual(u.id);
-        if (uArea && areasIds.includes(uArea.id)) addUser(u);
-      });
-    }
-
-    return Array.from(recipientMap.values());
   }
 };

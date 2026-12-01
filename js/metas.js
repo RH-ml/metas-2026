@@ -613,7 +613,9 @@ const Metas = {
           <div style="display: flex; flex-direction: column; gap: 6px;">
             ${meta.composicao.map(c => {
         const cm = DataStore.getMetaById(c.metaId);
-        return '<div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg-3);padding:10px 14px;border-radius:var(--radius-xs);border:1px solid rgba(255,255,255,0.05);"><span style="font-size:0.85rem;font-weight:500;">' + (cm ? cm.codigo + ' - ' + cm.titulo : 'N/A') + '</span><span class="badge badge-neutral" style="font-size:0.75rem;">' + c.peso + '%</span></div>';
+        const childNota = cm ? DataStore.calcPerformance(cm) : null;
+        const notaTxt = childNota !== null && childNota !== undefined ? Components.formatNumber(childNota) : '—';
+        return '<div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg-3);padding:10px 14px;border-radius:var(--radius-xs);border:1px solid rgba(255,255,255,0.05);"><span style="font-size:0.85rem;font-weight:500;">' + (cm ? cm.codigo + ' - ' + cm.titulo : 'N/A') + '</span><span style="display:flex;align-items:center;gap:10px;"><span style="font-size:0.8rem;color:var(--text-2);">Nota ' + notaTxt + '</span><span class="badge badge-neutral" style="font-size:0.75rem;">' + c.peso + '%</span></span></div>';
       }).join('')}
           </div>
         </div>`;
@@ -650,6 +652,7 @@ const Metas = {
         </div>
         ${infoItem('Código', meta.codigo || '—')}
         ${infoItem('Peso', (meta.peso || 0) + '%')}
+        ${infoItem('Nota', perf !== null && perf !== undefined ? Components.formatNumber(perf) : '—')}
         ${infoItem('Base Metas', meta.anexoRegra && meta.anexoRegra.downloadUrl ? `<a href="${meta.anexoRegra.downloadUrl}" target="_blank" style="color:var(--primary); text-decoration:none;">📎 Baixar</a>` : '—')}
         ${infoItem('Responsável', responsavel ? responsavel.nome : '—')}
         ${infoItem('Área', area ? area.nome : '—')}

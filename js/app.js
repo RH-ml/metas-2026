@@ -11,10 +11,6 @@ const App = {
     } catch (e) {
       console.error("Erro na sincronização inicial do DataStore:", e);
     }
-    // Inicia o motor de lembretes automaticamente
-    if (typeof LembretesEngine !== 'undefined') {
-      LembretesEngine.start();
-    }
     window.addEventListener('hashchange', () => this.handleRoute());
     this.handleRoute();
   },
@@ -31,14 +27,14 @@ const App = {
       }
     } else {
       // Se já estiver logado e tentar acessar a tela de login, redireciona para o dashboard
-      if (hash === 'login') {
+      if (hash === 'login' || hash === 'lembretes') {
         this.navigate('dashboard');
         return;
       }
 
       const session = Auth.getSession() || {};
       const isAdmin = session.id === 'admin' || session.nivel === 'Admin';
-      if (!isAdmin && ['remuneracao', 'relatorios', 'configuracoes', 'lembretes'].includes(hash)) {
+      if (!isAdmin && ['remuneracao', 'relatorios', 'configuracoes'].includes(hash)) {
         this.navigate('dashboard');
         return;
       }
@@ -67,7 +63,6 @@ const App = {
       metas:        ['Metas', 'Gerencie e acompanhe as metas da organização'],
       remuneracao:  ['Remuneração Variável', 'Bônus, simulações e regras de pagamento'],
       relatorios:   ['Relatórios', 'Extração de dados e histórico de metas'],
-      lembretes:    ['Central de Lembretes', 'Notificações automáticas via Teams e E-mail'],
       configuracoes:['Configurações', 'Cadastro de usuários, áreas e movimentações']
     };
 
@@ -80,7 +75,6 @@ const App = {
       case 'metas':        pageContent = Metas.render(); showSearch = true; break;
       case 'remuneracao':  pageContent = Remuneracao.render(); break;
       case 'relatorios':   pageContent = Relatorios.render(); break;
-      case 'lembretes':    pageContent = Lembretes.render(); break;
       case 'configuracoes':pageContent = Configuracoes.render(); break;
       default: pageContent = '<div class="page-content"><h2>Página não encontrada</h2></div>';
     }
@@ -107,7 +101,6 @@ const App = {
       case 'metas':         return Metas.render();
       case 'remuneracao':   return Remuneracao.render();
       case 'relatorios':    return Relatorios.render();
-      case 'lembretes':     return Lembretes.render();
       case 'configuracoes': return Configuracoes.render();
       default: return '<div class="page-content"><h2>Página não encontrada</h2></div>';
     }
