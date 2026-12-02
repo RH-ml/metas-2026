@@ -1423,7 +1423,9 @@ const DataStore = {
       const currentTarget = parseFloat(targetValP);
       const minScore = Math.min(...Object.keys(v).map(k => parseFloat(k)).filter(k => !isNaN(k)));
 
-      const scale = (base100 && base100 !== 0 && minScore < 100) ? (currentTarget / base100) : 1;
+      // Compostas: o R já é a nota ponderada das filhas, então a curva da mãe é absoluta.
+      const isComposta = meta.tipo === 'composta' || meta.refTipoOriginal === 'composta';
+      const scale = (!isComposta && base100 && base100 !== 0 && minScore < 100) ? (currentTarget / base100) : 1;
 
       for (const key in v) {
         if (!Object.prototype.hasOwnProperty.call(v, key)) continue;
