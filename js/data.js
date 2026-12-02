@@ -1159,7 +1159,11 @@ const DataStore = {
              if (child && child.mesesData && child.mesesData[index]) {
                 const childMonth = child.mesesData[index];
                 const childNa = childMonth.pontual ? childMonth.pontual.na : false;
-                if (childNa) return;
+                // Filha N/A conta como nota 0 e mantém o peso (não redistribui)
+                if (childNa) {
+                   totalValidWeight += parseNum(comp.peso) || 0;
+                   return;
+                }
 
                 const childR = parseNum(childMonth.pontual && childMonth.pontual.r);
                 let n = parseNum(childMonth.pontual && childMonth.pontual.nota);
@@ -1272,7 +1276,10 @@ const DataStore = {
               const ch = allM.find(x => String(x.id) === String(comp.metaId));
               const childMonth = ch?.mesesData?.[index];
               if (!childMonth) return;
-              if (childMonth.pontual && childMonth.pontual.na) return;
+              if (childMonth.pontual && childMonth.pontual.na) {
+                 totalValidWeightAcum += parseNumAcum(comp.peso) || 0;
+                 return;
+              }
 
               const childAcumR = parseNumAcum(childMonth.acumulado && childMonth.acumulado.r);
               let n = parseNumAcum(childMonth.acumulado && childMonth.acumulado.nota);
