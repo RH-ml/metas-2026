@@ -233,16 +233,26 @@ const Dashboard = {
     if (this.currentArea === 'todas' || this.currentArea === 'all') {
       areaMetas = metas;
     } else if (this.currentArea) {
+      const _selectedArea = DataStore.getAreaById(this.currentArea);
+      const _isSameArea = (areaA, areaB) => {
+        if (!areaA || !areaB) return false;
+        const nomeOk = areaA.nome && areaB.nome && areaA.nome.trim() === areaB.nome.trim();
+        const codOk = String(areaA.codigo || '').trim() === String(areaB.codigo || '').trim();
+        return nomeOk && codOk;
+      };
+      const _areaMatches = (area) => {
+        if (!area) return false;
+        if (area.id === this.currentArea) return true;
+        return _isSameArea(area, _selectedArea);
+      };
       areaMetas = metas.filter(m => {
-        // Metas compartilhadas: aparece na área do co-responsável
+        // Metas compartilhadas: área de quem recebeu ou do responsável do espelho
         if (m.tipo === 'compartilhada') {
-          if (Array.isArray(m.coresponsavelIds) && m.coresponsavelIds.length > 0) {
-            return m.coresponsavelIds.some(uid => {
-              const uArea = DataStore.getAreaAtual(uid);
-              return uArea && uArea.id === this.currentArea;
-            });
+          if (Array.isArray(m.coresponsavelIds) && m.coresponsavelIds.some(uid => _areaMatches(DataStore.getAreaAtual(uid)))) {
+            return true;
           }
-          return false;
+          if (m.responsavelId && _areaMatches(DataStore.getAreaAtual(m.responsavelId))) return true;
+          return _areaMatches(DataStore.getAreaById(m.areaId));
         }
         // Metas normais: usa a área atual do responsável (historico_areas) como fonte primária
         if (m.responsavelId) {

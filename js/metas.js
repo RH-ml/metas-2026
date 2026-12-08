@@ -208,11 +208,12 @@ const Metas = {
     if (!isAdmin && !isDiretoria) {
       const authorizedIds = DataStore.getAuthorizedAreas().map(a => a.id);
       areaMetas = areaMetas.filter(m => {
-        if (m.tipo === 'compartilhada' && Array.isArray(m.coresponsavelIds)) {
-          return m.coresponsavelIds.some(uid => {
+        if (m.tipo === 'compartilhada' && Array.isArray(m.coresponsavelIds) && m.coresponsavelIds.length > 0) {
+          const corespOk = m.coresponsavelIds.some(uid => {
             const uArea = DataStore.getAreaAtual(uid);
             return uArea && authorizedIds.includes(uArea.id);
           });
+          if (corespOk) return true;
         }
         if (m.responsavelId) {
           const respArea = DataStore.getAreaAtual(m.responsavelId);
@@ -237,14 +238,16 @@ const Metas = {
       };
 
       areaMetas = areaMetas.filter(m => {
-        // Para metas compartilhadas COM corresponsáveis: verificar se algum corresponsável pertence a esta área
+        const _areaMatches = (area) => {
+          if (!area) return false;
+          if (area.id === this.currentArea) return true;
+          return _isSameArea(area, _selectedArea);
+        };
+
+        // Compartilhada aparece na área de quem recebeu (corresponsável) ou do responsável do espelho
         if (m.tipo === 'compartilhada' && Array.isArray(m.coresponsavelIds) && m.coresponsavelIds.length > 0) {
-          const corespMatch = m.coresponsavelIds.some(uid => {
-            const uArea = DataStore.getAreaAtual(uid);
-            return uArea && uArea.id === this.currentArea;
-          });
+          const corespMatch = m.coresponsavelIds.some(uid => _areaMatches(DataStore.getAreaAtual(uid)));
           if (corespMatch) return true;
-          // Continua para verificar areaId e responsavelId abaixo
         }
 
         // Caminho 1: match exato do areaId salvo na meta com a área selecionada
@@ -310,70 +313,46 @@ const Metas = {
       metas.sort((a, b) => (b.peso || 0) - (a.peso || 0));
     }
 
-    // Identificar quais metas são filhas de compostas PRESENTES na lista atual
-    const childIdsToSkip = new Set();
-    metas.forEach(m => {
-      if (m.tipo === 'composta' && Array.isArray(m.composicao)) {
-        m.composicao.forEach(comp => {
-          let filha = metas.find(x => String(x.id) === String(comp.metaId));
-          if (!filha) {
-            filha = metas.find(x => x.tipo === 'compartilhada' && String(x.refMetaId) === String(comp.metaId));
-          }
-          if (filha) {
-            childIdsToSkip.add(filha.id);
-          }
-        });
-      }
-    });
+    // Filha só aninha na composta quando a própria meta (mesmo id) está nesta lista.
+    // Espelho compartilhado não entra no lugar da filha: ele fica visível no painel de quem recebeu.
+    const isListedChild = (metaId) => metas.some(parent =>
+      parent.tipo === 'composta' &&
+      Array.isArray(parent.composicao) &&
+      parent.composicao.some(c => String(c.metaId) === String(metaId))
+    );
 
-    // --- Agrupamento respeitando a ordem ---
+    const sortFilhas = (filhas) => {
+      if (this.currentSort === 'az') {
+        filhas.sort((a, b) => (a.titulo || '').localeCompare(b.titulo || ''));
+      } else {
+        filhas.sort((a, b) => (b.peso || 0) - (a.peso || 0));
+      }
+    };
+
     const orderedMetas = [];
     const addedIds = new Set();
 
+    const appendMeta = (m, asSub) => {
+      if (!m || addedIds.has(m.id)) return;
+      m.isSubMeta = asSub;
+      orderedMetas.push(m);
+      addedIds.add(m.id);
+
+      if (m.tipo !== 'composta' || !Array.isArray(m.composicao)) return;
+
+      const filhas = [];
+      m.composicao.forEach(comp => {
+        const filha = metas.find(x => String(x.id) === String(comp.metaId));
+        if (filha && !addedIds.has(filha.id)) filhas.push(filha);
+      });
+      sortFilhas(filhas);
+      filhas.forEach(filha => appendMeta(filha, true));
+    };
+
     metas.forEach(m => {
-      if (addedIds.has(m.id)) return; // filha já inserida abaixo da sua composta
-      
-      // Se é filha de uma composta que também está na lista, pula por enquanto
-      // Ela será renderizada no momento em que iterarmos a mãe dela.
-      if (childIdsToSkip.has(m.id)) return;
-
-      if (m.tipo === 'composta') {
-        m.isSubMeta = false;
-        orderedMetas.push(m);
-        addedIds.add(m.id);
-
-        // Insere as filhas imediatamente abaixo da composta
-        if (Array.isArray(m.composicao)) {
-          // Coleta as filhas
-          const filhas = [];
-          m.composicao.forEach(comp => {
-            let filha = metas.find(x => String(x.id) === String(comp.metaId));
-            if (!filha) {
-              filha = metas.find(x => x.tipo === 'compartilhada' && String(x.refMetaId) === String(comp.metaId));
-            }
-            if (filha && !addedIds.has(filha.id)) {
-              filhas.push(filha);
-            }
-          });
-
-          // Se estiver em ordem alfabética, ordena as filhas também para manter a consistência
-          if (this.currentSort === 'az') {
-            filhas.sort((a, b) => (a.titulo || '').localeCompare(b.titulo || ''));
-          } else {
-            filhas.sort((a, b) => (b.peso || 0) - (a.peso || 0));
-          }
-
-          filhas.forEach(filha => {
-            filha.isSubMeta = true;
-            orderedMetas.push(filha);
-            addedIds.add(filha.id);
-          });
-        }
-      } else {
-        m.isSubMeta = false;
-        orderedMetas.push(m);
-        addedIds.add(m.id);
-      }
+      if (addedIds.has(m.id)) return;
+      if (isListedChild(m.id)) return;
+      appendMeta(m, false);
     });
 
     return orderedMetas;
