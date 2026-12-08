@@ -313,20 +313,20 @@ const Metas = {
       metas.sort((a, b) => (b.peso || 0) - (a.peso || 0));
     }
 
-    // Filha só aninha na composta quando a própria meta (mesmo id) está nesta lista.
-    // Espelho compartilhado não entra no lugar da filha: ele fica visível no painel de quem recebeu.
-    const isListedChild = (metaId) => metas.some(parent =>
-      parent.tipo === 'composta' &&
-      Array.isArray(parent.composicao) &&
-      parent.composicao.some(c => String(c.metaId) === String(metaId))
-    );
+    // Mãe composta (ou espelho de composta) puxa as filhas para baixo dela, na ordem da composição.
+    // Se a filha original não está neste painel, entra o espelho compartilhado que está.
+    const isMae = (m) => m.tipo === 'composta' || (m.tipo === 'compartilhada' && m.refTipoOriginal === 'composta' && Array.isArray(m.composicao));
+    const maes = metas.filter(isMae);
+    const filhaIds = new Set();
+    maes.forEach(parent => parent.composicao.forEach(c => filhaIds.add(String(c.metaId))));
+    const originalNaLista = (id) => metas.some(x => String(x.id) === String(id));
 
-    const sortFilhas = (filhas) => {
-      if (this.currentSort === 'az') {
-        filhas.sort((a, b) => (a.titulo || '').localeCompare(b.titulo || ''));
-      } else {
-        filhas.sort((a, b) => (b.peso || 0) - (a.peso || 0));
+    const seraAninhada = (m) => {
+      if (filhaIds.has(String(m.id))) return true;
+      if (m.tipo === 'compartilhada' && m.refMetaId && filhaIds.has(String(m.refMetaId)) && !originalNaLista(m.refMetaId)) {
+        return true;
       }
+      return false;
     };
 
     const orderedMetas = [];
@@ -338,20 +338,27 @@ const Metas = {
       orderedMetas.push(m);
       addedIds.add(m.id);
 
-      if (m.tipo !== 'composta' || !Array.isArray(m.composicao)) return;
+      if (!isMae(m)) return;
 
       const filhas = [];
       m.composicao.forEach(comp => {
-        const filha = metas.find(x => String(x.id) === String(comp.metaId));
-        if (filha && !addedIds.has(filha.id)) filhas.push(filha);
+        const original = metas.find(x => String(x.id) === String(comp.metaId));
+        if (original) {
+          if (!addedIds.has(original.id)) filhas.push(original);
+          return;
+        }
+        metas.filter(x =>
+          x.tipo === 'compartilhada' &&
+          String(x.refMetaId) === String(comp.metaId) &&
+          !addedIds.has(x.id)
+        ).forEach(x => filhas.push(x));
       });
-      sortFilhas(filhas);
       filhas.forEach(filha => appendMeta(filha, true));
     };
 
     metas.forEach(m => {
       if (addedIds.has(m.id)) return;
-      if (isListedChild(m.id)) return;
+      if (seraAninhada(m)) return;
       appendMeta(m, false);
     });
 
