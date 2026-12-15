@@ -162,7 +162,7 @@ const Metas = {
         <td style="padding: 4px;">
           <div class="matrix-cell ${getColorClass(monthData && monthData.acumulado ? monthData.acumulado.nota : null)}">
             <div style="font-size: 0.75rem;">P: ${format(acumP)}</div>
-            <div style="font-size: 0.75rem;">R: ${formatResult(acumR, lastIsNa)}</div>
+            <div style="font-size: 0.75rem;">R: ${formatResult(acumR, false)}</div>
           </div>
         </td>
         <td style="padding: 4px;">
@@ -201,6 +201,7 @@ const Metas = {
     }
 
     let metas = DataStore.getMetas();
+    const todasMetas = metas;
     let areaMetas = metas;
     const isSearching = this.currentSearch && this.currentSearch.trim() !== '';
 
@@ -313,53 +314,66 @@ const Metas = {
       metas.sort((a, b) => (b.peso || 0) - (a.peso || 0));
     }
 
-    // Mãe composta (ou espelho de composta) puxa as filhas para baixo dela, na ordem da composição.
-    // Se a filha original não está neste painel, entra o espelho compartilhado que está.
-    const isMae = (m) => m.tipo === 'composta' || (m.tipo === 'compartilhada' && m.refTipoOriginal === 'composta' && Array.isArray(m.composicao));
-    const maes = metas.filter(isMae);
-    const filhaIds = new Set();
-    maes.forEach(parent => parent.composicao.forEach(c => filhaIds.add(String(c.metaId))));
-    const originalNaLista = (id) => metas.some(x => String(x.id) === String(id));
-
-    const seraAninhada = (m) => {
-      if (filhaIds.has(String(m.id))) return true;
-      if (m.tipo === 'compartilhada' && m.refMetaId && filhaIds.has(String(m.refMetaId)) && !originalNaLista(m.refMetaId)) {
-        return true;
-      }
-      return false;
+    // Mãe composta puxa as filhas para imediatamente abaixo, na ordem da composição.
+    // No painel da área pode estar a mãe original, o espelho dela, a filha original ou o espelho da filha.
+    const composicaoDe = (m) => {
+      if (Array.isArray(m.composicao) && m.composicao.length) return m.composicao;
+      if (!m.refMetaId) return [];
+      const src = todasMetas.find(x => String(x.id) === String(m.refMetaId));
+      return (src && Array.isArray(src.composicao)) ? src.composicao : [];
     };
+    const ehMae = (m) => m.tipo === 'composta' || m.refTipoOriginal === 'composta' || composicaoDe(m).length > 0;
+
+    const filhasNoPainel = (comp, mae) => {
+      const key = String(comp.metaId || comp.id || '');
+      if (!key) return [];
+      const origem = todasMetas.find(x => String(x.id) === key || String(x.codigo || '') === key);
+      const origemId = origem ? String(origem.id) : key;
+      const codigo = origem && origem.codigo ? String(origem.codigo) : '';
+      const originalAqui = metas.find(x => String(x.id) === origemId);
+      if (originalAqui && String(originalAqui.id) !== String(mae.id)) return [originalAqui];
+      return metas.filter(x =>
+        String(x.id) !== String(mae.id) && (
+          String(x.id) === origemId ||
+          String(x.refMetaId || '') === origemId ||
+          String(x.refMetaId || '') === key ||
+          (codigo && String(x.codigo || '') === codigo)
+        )
+      );
+    };
+
+    const childPlan = new Map();
+    const nestedIds = new Set();
+    metas.filter(ehMae).forEach(mae => {
+      const filhas = [];
+      composicaoDe(mae).forEach(comp => {
+        filhasNoPainel(comp, mae).forEach(f => {
+          if (String(f.id) === String(mae.id)) return;
+          if (!filhas.some(x => String(x.id) === String(f.id))) filhas.push(f);
+        });
+      });
+      childPlan.set(String(mae.id), filhas);
+      filhas.forEach(f => nestedIds.add(String(f.id)));
+    });
 
     const orderedMetas = [];
     const addedIds = new Set();
 
     const appendMeta = (m, asSub) => {
-      if (!m || addedIds.has(m.id)) return;
+      if (!m || addedIds.has(String(m.id))) return;
       m.isSubMeta = asSub;
       orderedMetas.push(m);
-      addedIds.add(m.id);
-
-      if (!isMae(m)) return;
-
-      const filhas = [];
-      m.composicao.forEach(comp => {
-        const original = metas.find(x => String(x.id) === String(comp.metaId));
-        if (original) {
-          if (!addedIds.has(original.id)) filhas.push(original);
-          return;
-        }
-        metas.filter(x =>
-          x.tipo === 'compartilhada' &&
-          String(x.refMetaId) === String(comp.metaId) &&
-          !addedIds.has(x.id)
-        ).forEach(x => filhas.push(x));
-      });
-      filhas.forEach(filha => appendMeta(filha, true));
+      addedIds.add(String(m.id));
+      (childPlan.get(String(m.id)) || []).forEach(filha => appendMeta(filha, true));
     };
 
     metas.forEach(m => {
-      if (addedIds.has(m.id)) return;
-      if (seraAninhada(m)) return;
+      if (addedIds.has(String(m.id)) || nestedIds.has(String(m.id))) return;
       appendMeta(m, false);
+    });
+    // Se algum vínculo não pôde ser encaixado, a meta continua na lista em vez de sumir.
+    metas.forEach(m => {
+      if (!addedIds.has(String(m.id))) appendMeta(m, false);
     });
 
     return orderedMetas;
@@ -424,7 +438,7 @@ const Metas = {
       <tr class="matrix-detail-row">
         <td class="matrix-detail-label">${label}</td>
         ${meses.map(m => {
-      const isNa = m.pontual && m.pontual.na;
+      const isNa = dataKey === 'pontual' && m.pontual && m.pontual.na;
       const val = getMatrixFieldValue(m, dataKey, field);
       const notaValue = getMatrixFieldValue(m, dataKey, 'nota');
       const colorClass = hideClass ? '' : getColorClass(notaValue);

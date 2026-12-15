@@ -1002,7 +1002,10 @@ const DataStore = {
           m.codigo = source.codigo;
           m.categoria = source.categoria;
           m.descricao = source.descricao;
-          if (source.tipo === 'composta') m.refTipoOriginal = 'composta';
+          if (source.tipo === 'composta') {
+            m.refTipoOriginal = 'composta';
+            if (Array.isArray(source.composicao)) m.composicao = source.composicao;
+          }
         }
       }
 
@@ -1276,16 +1279,19 @@ const DataStore = {
               const ch = allM.find(x => String(x.id) === String(comp.metaId));
               const childMonth = ch?.mesesData?.[index];
               if (!childMonth) return;
-              if (childMonth.pontual && childMonth.pontual.na) {
-                 totalValidWeightAcum += parseNumAcum(comp.peso) || 0;
-                 return;
-              }
 
               const childAcumR = parseNumAcum(childMonth.acumulado && childMonth.acumulado.r);
               let n = parseNumAcum(childMonth.acumulado && childMonth.acumulado.nota);
               if (n === null) n = parseNumAcum(childMonth.pontual && childMonth.pontual.nota);
 
-              if (n === null && childAcumR === null) return;
+              // Mês pontual N/A não apaga o acumulado: a mãe usa a média do período.
+              // Só conta como zero quando a filha não tem nenhum acumulado.
+              if (n === null && childAcumR === null) {
+                 if (childMonth.pontual && childMonth.pontual.na) {
+                    totalValidWeightAcum += parseNumAcum(comp.peso) || 0;
+                 }
+                 return;
+              }
 
               const pesoOriginal = parseNumAcum(comp.peso) || 0;
               if (childAcumR !== null) somaRAcum += childAcumR;
